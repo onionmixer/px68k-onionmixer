@@ -42,6 +42,7 @@ extern "C" {
 #include "crtc.h"
 #include "pia.h"
 #include "scc.h"
+#include "serial.h"
 #include "midi.h"
 #include "sram.h"
 #include "gvram.h"
@@ -511,8 +512,12 @@ static struct option long_options[] = {
 	{"hdd1",       required_argument, 0, 'B'},
 	{"scsirom",    required_argument, 0, 'S'},
 	{"scsiintrom", required_argument, 0, 's'},
+	{"serial",     required_argument, 0, 'R'},
 	{0, 0, 0, 0}
 };
+
+// Host serial device given by --serial (not saved to config)
+static const char *serial_cli_arg = NULL;
 
 static void print_help(const char *progname)
 {
@@ -530,6 +535,7 @@ static void print_help(const char *progname)
 	printf("  --hdd1 <file>       Set HDD1 (SASI #1) disk image\n");
 	printf("  --scsirom <file>    Set External SCSI ROM (CZ-6BS1)\n");
 	printf("  --scsiintrom <file> Set Internal SCSI ROM\n");
+	printf("  --serial <device>   Connect RS-232C to host serial device (not saved)\n");
 	printf("\n");
 	printf("Path handling:\n");
 	printf("  All file options support both absolute and relative paths.\n");
@@ -590,6 +596,9 @@ static int parse_command_line(int argc, char *argv[])
 		case 's':  // --scsiintrom (internal SCSI ROM)
 			strncpy(Config.ScsiIntRomPath, optarg, MAX_PATH - 1);
 			Config.ScsiIntRomPath[MAX_PATH - 1] = '\0';
+			break;
+		case 'R':  // --serial (host serial device, checked in main)
+			serial_cli_arg = optarg;
 			break;
 		case '?':
 			// getopt_long already printed an error message
@@ -717,6 +726,15 @@ int main(int argc, char *argv[])
 	// Parse command line options (after LoadConfig to allow overrides)
 	if (parse_command_line(argc, argv) < 0) {
 		return 0;  // --help was shown or error occurred
+	}
+
+	if (serial_cli_arg != NULL) {
+		size_t len = strlen(serial_cli_arg);
+		if (len == 0 || len >= SERIAL_DEVICE_PATH_LEN) {
+			fprintf(stderr, "Error: --serial device path must be 1-%d characters\n",
+				SERIAL_DEVICE_PATH_LEN - 1);
+			return 1;
+		}
 	}
 
 #ifndef NOSOUND
@@ -849,6 +867,16 @@ int main(int argc, char *argv[])
 			printf("Loaded internal SCSI ROM: %s\n", Config.ScsiIntRomPath);
 		} else {
 			printf("Failed to load internal SCSI ROM: %s\n", Config.ScsiIntRomPath);
+		}
+	}
+
+	// Open host serial device given by --serial (after WinUI_Init -> Serial_Init)
+	if (serial_cli_arg != NULL) {
+		if (Serial_Open(serial_cli_arg) != 0) {
+			fprintf(stderr, "Error: cannot open --serial device: %s\n", serial_cli_arg);
+			WinX68k_Cleanup();
+			WinDraw_Cleanup();
+			return 1;
 		}
 	}
 
