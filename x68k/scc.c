@@ -123,6 +123,26 @@ static int SCC_CalcBaudRate(void)
 		return 9600;
 	}
 
+	/* Use the standard rate within +-5% of the exact SCC rate, if any.
+	   e.g. X68000 IOCS 9600 = TC 14 x16 -> 9765.6 baud (+1.7%) -> 9600.
+	   Adjacent standard rates differ by >= 1.5x, so at most one matches. */
+	{
+		static const int std_rates[] = {
+			300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200
+		};
+		long long div = 2LL * (tc + 2) * clockMult;
+		unsigned int i;
+		for (i = 0; i < sizeof(std_rates) / sizeof(std_rates[0]); i++) {
+			long long rd = (long long)std_rates[i] * div;
+			long long diff = (long long)SCC_CLOCK - rd;
+			if (diff < 0) diff = -diff;
+			if (diff * 20 <= rd) {
+				return std_rates[i];
+			}
+		}
+	}
+
+	/* No standard rate within 5% (e.g. 75, 150, 31250 MIDI): previous mapping */
 	baud = SCC_CLOCK / (2 * (tc + 2) * clockMult);
 
 	/* Clamp to common baud rates */
