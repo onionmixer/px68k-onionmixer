@@ -383,13 +383,15 @@ static void menu_serial_populate(void)
 		strcpy(menu_items[M_SER][1], "NOTHING");
 		menu_items[M_SER][2][0] = '\0';
 	} else {
-		/* List available devices */
-		for (i = 0; i < serial_device_count && i < 14; i++) {
+		/* List available devices.
+		   A menu row has 15 entries: status + up to 13 devices + terminator,
+		   so the terminator always stays inside the SERIAL row. */
+		for (i = 0; i < serial_device_count && i < 13; i++) {
 			strncpy(menu_items[M_SER][i + 1], serial_devices[i], 29);
 			menu_items[M_SER][i + 1][29] = '\0';
 		}
-		/* Terminate the list */
-		menu_items[M_SER][serial_device_count + 1][0] = '\0';
+		/* Terminate the list (i = number of devices listed) */
+		menu_items[M_SER][i + 1][0] = '\0';
 	}
 }
 
