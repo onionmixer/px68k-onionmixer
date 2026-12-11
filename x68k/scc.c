@@ -223,7 +223,32 @@ DWORD FASTCALL SCC_Int(BYTE irq)
 	IRQH_IRQCallBack(irq);
 	if ( (irq==5)&&(!(SCC_RegsB[9]&2)) )
 	{
-		if (SCC_RegsB[9]&1)
+		if ((SCC_RegsB[9]&1) && SCC_IntPendingA)
+		{
+			/* Status affects vector - Channel A (RS-232C) has priority over B.
+			   Z8530 status code: Ch A 4 + {Tx 0, Ext/Status 1, Rx 2}.
+			   Highest pending Ch A source: Rx > Tx > Ext/Status.
+			   SCC_IntPendingA is only set while the host port is open. */
+			BYTE code;
+			if (SCC_IntPendingA & SCC_INT_RX)
+				code = 6;
+			else if (SCC_IntPendingA & SCC_INT_TX)
+				code = 4;
+			else
+				code = 5;
+			if (SCC_RegsB[9]&0x10)
+			{
+				/* Status high: V6 V5 V4 = code bits 0 1 2 (reversed order) */
+				BYTE rev = (BYTE)(((code & 1) << 2) | (code & 2) | ((code >> 2) & 1));
+				ret = ((DWORD)(SCC_Vector&0x8f) | ((DWORD)rev << 4));
+			}
+			else
+			{
+				/* Status low: V3 V2 V1 = code */
+				ret = ((DWORD)(SCC_Vector&0xf1) | ((DWORD)code << 1));
+			}
+		}
+		else if (SCC_RegsB[9]&1)
 		{
 			/* Status affects vector - use original logic for Channel B (mouse) */
 			/* Channel B has priority in original implementation */
@@ -342,6 +367,57 @@ void SCC_Init(void)
 
 
 // -----------------------------------------------------------------------
+//   Re-check Rx / Channel B interrupts after Reset Highest IUS
+//   (only reached while the host port is open)
+//
+//   A Z8530 re-asserts /INT as soon as the highest IUS is reset while an
+//   interrupt is still pending. px68k has no IUS model and otherwise raises
+//   the next interrupt only at SCC_IntCheck, which first refills the Rx FIFO
+//   from the host; with a driver that reads one byte per interrupt, Channel A
+//   then wins every time and Channel B (mouse) starves.
+//   Re-check Channel A Rx from the current FIFO (no host read) and Channel B.
+//   Only Rx or Channel B raise the interrupt here; Tx and Ext/Status keep the
+//   SCC_IntCheck pacing (px68k Tx is instantaneous).
+// -----------------------------------------------------------------------
+static void SCC_RecheckRxInt(void)
+{
+	BYTE doInt = 0;
+	BYTE rxIntMode = (SCC_RegsA[1] >> 3) & 0x03;
+
+	/* Refresh all Channel A pending bits from the current state (same
+	   expressions as SCC_IntCheck) so that a Tx/Ext source already reset by
+	   WR0 command 5/2 does not steer SCC_Int to a stale Channel A vector. */
+	SCC_IntPendingA = 0;
+	if ((SCC_RxFifoCountA > 0) && (rxIntMode == 0x01 || rxIntMode == 0x02)) {
+		SCC_IntPendingA |= SCC_INT_RX;
+	}
+	if ((SCC_RegsA[1] & 0x02) && SCC_TxEmptyA) {
+		SCC_IntPendingA |= SCC_INT_TX;
+	}
+	if ((SCC_RegsA[1] & 0x01) && SCC_ExtStatusChangeA) {
+		SCC_IntPendingA |= SCC_INT_EXT;
+	}
+	if ((SCC_RegsB[9] & 0x08) && (SCC_IntPendingA & SCC_INT_RX)) {
+		doInt = 1;
+	}
+
+	/* Channel B (Mouse) - same conditions as SCC_IntCheck */
+	if ( (SCC_DatNum) && ((SCC_RegsB[1]&0x18)==0x10) && (SCC_RegsB[9]&0x08) )
+	{
+		doInt = 1;
+	}
+	else if ( (SCC_DatNum==3) && ((SCC_RegsB[1]&0x18)==0x08) && (SCC_RegsB[9]&0x08) )
+	{
+		doInt = 1;
+	}
+
+	if (doInt) {
+		IRQH_Int(5, &SCC_Int);
+	}
+}
+
+
+// -----------------------------------------------------------------------
 //   Handle WR0 commands (only used when Serial is connected)
 // -----------------------------------------------------------------------
 static void SCC_HandleWR0Command(BYTE data)
@@ -369,6 +445,7 @@ static void SCC_HandleWR0Command(BYTE data)
 		case 6:  /* Error reset */
 			break;
 		case 7:  /* Reset highest IUS */
+			SCC_RecheckRxInt();
 			break;
 	}
 }
@@ -477,8 +554,18 @@ void FASTCALL SCC_Write(DWORD adr, BYTE data)
 			if (Serial_IsOpen() && (data & 0x38)) {
 				SCC_HandleWR0Command(data);
 			}
-			/* Register selection - match original behavior exactly */
-			BYTE regSel = data & 15;
+			/* Register selection */
+			BYTE regSel;
+			if (Serial_IsOpen()) {
+				/* Z8530 WR0: bits 2-0 = register, command 1 (Point High) adds 8.
+				   Other commands (e.g. 0x28 Reset Tx IP, 0x38 Reset Highest IUS)
+				   must not select WR8-15. */
+				regSel = data & 7;
+				if (((data >> 3) & 7) == 1) regSel |= 8;
+			} else {
+				/* Original behavior when serial is not connected */
+				regSel = data & 15;
+			}
 			if (regSel)
 			{
 				SCC_RegSetA = 1;
@@ -564,9 +651,9 @@ BYTE FASTCALL SCC_Read(DWORD adr)
 			case 3:
 				/* RR3: Interrupt pending bits */
 				ret = ((SCC_DatNum)?4:0);  /* Channel B RX pending */
-				if (SCC_IntPendingA & SCC_INT_RX) ret |= 0x04;
-				if (SCC_IntPendingA & SCC_INT_TX) ret |= 0x02;
-				if (SCC_IntPendingA & SCC_INT_EXT) ret |= 0x01;
+				if (SCC_IntPendingA & SCC_INT_RX) ret |= 0x20;   /* Ch A Rx IP */
+				if (SCC_IntPendingA & SCC_INT_TX) ret |= 0x10;   /* Ch A Tx IP */
+				if (SCC_IntPendingA & SCC_INT_EXT) ret |= 0x08;  /* Ch A Ext/Status IP */
 				break;
 			default:
 				ret = SCC_RegsA[SCC_RegNumA];
