@@ -58,7 +58,7 @@
 #ifdef C68K_BIG_ENDIAN
 #define READ_IMM_32()			(*(UINT32 *)PC)
 #else
-#define READ_IMM_32()			(((*(UINT16 *)PC) << 16) | (*(UINT16 *)(PC + 2)))
+#define READ_IMM_32()			((((UINT32)*(UINT16 *)PC) << 16) | (*(UINT16 *)(PC + 2)))
 #endif
 
 #define READSX_IMM_8()			(INT32)(*(INT8 *)PC)
@@ -70,7 +70,7 @@
 #ifdef C68K_BIG_ENDIAN
 #define READ_MEM_32(A)			(READ_MEM_16(A) | (READ_MEM_16((A) + 2) << 16))
 #else
-#define READ_MEM_32(A)			((READ_MEM_16(A) << 16) | READ_MEM_16((A) + 2))
+#define READ_MEM_32(A)			(((UINT32)READ_MEM_16(A) << 16) | READ_MEM_16((A) + 2))
 #endif
 
 #define READSX_MEM_8(A)			MAKE_INT_8(READ_MEM_8(A))
@@ -82,7 +82,7 @@
 #ifdef C68K_BIG_ENDIAN
 #define READ_PCREL_32(A)		(READ_PCREL_16(A) | (READ_PCREL_16((A) + 2) << 16))
 #else
-#define READ_PCREL_32(A)		((READ_PCREL_16(A) << 16) | READ_PCREL_16((A) + 2))
+#define READ_PCREL_32(A)		(((UINT32)READ_PCREL_16(A) << 16) | READ_PCREL_16((A) + 2))
 #endif
 
 #define READSX_PCREL_8(A)		MAKE_INT_8(READ_PCREL_8(A))
@@ -552,7 +552,7 @@
 #define FLAGS_NEGX_32()														\
 	FLAG_Z |= ZFLAG_32(res);												\
 	FLAG_V = (res & src) >> 24;												\
-	FLAG_X = FLAG_C = CFLAG_SUB_32(src, dst, res);							\
+	FLAG_X = FLAG_C = CFLAG_SUBX_32(src, res, XFLAG_AS_1());				\
 	FLAG_N = NFLAG_32(res);
 
 #define FLAGS_NEG_8()														\
@@ -1777,6 +1777,7 @@
 #define CMPA(size, mode)													\
 {																			\
 	EA_READSX_##mode(size, Y, src)											\
+	src = (UINT32)src;	/* src is 64-bit (c68k.c): keep the 32-bit pattern for the flags */	\
 	EA_READ_A(32, X, dst)													\
 	OP_CMP(32)																\
 	RET(6 + EA_CLOCKS_##mode##_##size)										\

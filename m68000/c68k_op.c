@@ -3109,7 +3109,7 @@ OP(roxr_32_r)
 		{
 			if (sft == 1) res = (src >> 1) | ((CPU->flag_X & C68K_SR_X) << (32 - (C68K_SR_X_SFT + 1)));
 			else res = (src >> sft) | (src << (33 - sft)) | (((CPU->flag_X & C68K_SR_X) << (32 - (C68K_SR_X_SFT + 1))) >> (sft - 1));
-			CPU->flag_X = (src >> (32 - sft)) << C68K_SR_X_SFT;
+			CPU->flag_X = (src >> (sft - 1)) << C68K_SR_X_SFT;
 		}
 		else res = src;
 		CPU->flag_C = CPU->flag_X;
@@ -3237,7 +3237,7 @@ OP(asl_8_r)
 			RET(6)
 		}
 
-		if (sft == 256) CPU->flag_C = src << C68K_SR_C_SFT;
+		if (sft == 8) CPU->flag_C = src << C68K_SR_C_SFT;
 		else CPU->flag_C = 0;
 		CPU->flag_X = CPU->flag_C;
 		CPU->flag_V = (src) ? C68K_SR_V : 0;
@@ -3280,7 +3280,7 @@ OP(asl_16_r)
 			RET(6)
 		}
 
-		if (sft == 65536) CPU->flag_C = src << C68K_SR_C_SFT;
+		if (sft == 16) CPU->flag_C = src << C68K_SR_C_SFT;
 		else CPU->flag_C = 0;
 		CPU->flag_X = CPU->flag_C;
 		CPU->flag_V = (src) ? C68K_SR_V : 0;
@@ -3323,7 +3323,7 @@ OP(asl_32_r)
 			RET(8)
 		}
 
-		if (sft == 0) CPU->flag_C = src << C68K_SR_C_SFT;
+		if (sft == 32) CPU->flag_C = src << C68K_SR_C_SFT;
 		else CPU->flag_C = 0;
 		CPU->flag_X = CPU->flag_C;
 		CPU->flag_V = (src) ? C68K_SR_V : 0;
